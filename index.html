@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Cafe Finder — Geoapify</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --accent: #ff6f61;
+            --accent-dark: #ff3b2e;
+            --card-shadow: 0 12px 30px rgba(16, 24, 40, 0.12);
+            --glass: rgba(255, 255, 255, 0.85);
+        }
+
+        * {
+            box-sizing: border-box
+        }
+
+        body {
+            font-family: 'Poppins', sans-serif;
+            margin: 0;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #fae7e0 0%, #ffd9b3 50%, #ffc6a3 100%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 18px;
+        }
+
+        header {
+            width: 100%;
+            max-width: 980px;
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        h1 {
+            margin: 0;
+            color: white;
+            background: var(--accent);
+            padding: 14px 18px;
+            border-radius: 10px;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+            flex: 1
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin: 14px 0;
+            align-items: center;
+        }
+
+        .controls input[type="number"] {
+            width: 90px;
+            padding: 8px;
+            border-radius: 8px;
+            border: none;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.06)
+        }
+
+        .controls button {
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: none;
+            background: var(--accent);
+            color: white;
+            cursor: pointer
+        }
+
+        .nav {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px
+        }
+
+        .cards {
+            width: 100%;
+            max-width: 420px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            align-items: stretch;
+        }
+
+        .location-card {
+            background: var(--glass);
+            border-radius: 14px;
+            overflow: hidden;
+            box-shadow: var(--card-shadow);
+            transition: transform .28s, opacity .28s;
+            position: relative;
+        }
+
+        .location-card img {
+            width: 100%;
+            height: 190px;
+            object-fit: cover;
+            display: block
+        }
+
+        .card-body {
+            padding: 12px
+        }
+
+        .card-body h3 {
+            margin: 0 0 6px 0;
+            font-size: 18px
+        }
+
+        .card-body p {
+            margin: 5px 0;
+            color: #333;
+            font-size: 14px
+        }
+
+        .card-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px
+        }
+
+        .btn {
+            padding: 8px 10px;
+            border-radius: 8px;
+            border: none;
+            cursor: pointer
+        }
+
+        .btn-primary {
+            background: var(--accent);
+            color: white
+        }
+
+        .btn-ghost {
+            background: transparent;
+            border: 1px solid rgba(0, 0, 0, 0.08);
+        }
+
+        .small {
+            font-size: 13px;
+            color: #555
+        }
+
+        .saved-badge {
+            position: absolute;
+            right: 12px;
+            top: 12px;
+            background: var(--accent);
+            color: white;
+            padding: 6px 8px;
+            border-radius: 12px;
+            font-weight: 600;
+            font-size: 13px
+        }
+
+        .placeholder {
+            text-align: center;
+            padding: 40px;
+            color: #5b4b4b;
+        }
+    </style>
+</head>
+
+<body>
+    <header>
+        <h1>☕ Cafe Finder</h1>
+    </header>
+
+    <div class="controls">
+        <label for="radiusKm">Radius (km):</label>
+        <input id="radiusKm" type="number" min="1" max="50" value="5">
+        <button id="searchBtn">Search Nearby</button>
+        <div style="flex:1"></div>
+    </div>
+
+    <div class="nav">
+        <button id="nearbyBtn" class="btn btn-ghost">Nearby Cafes 📍</button>
+        <button id="savedBtn" class="btn btn-primary">Saved Cafes 💖</button>
+    </div>
+
+    <main>
+        <div class="cards" id="cards"></div>
+        <div id="placeholder" class="placeholder" style="display:none">No cafes to show — try searching nearby.</div>
+    </main>
+
+    <!-- Hammer for swipe gestures -->
+    <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+
+    <script>
+        // ---------- CONFIG ----------
+        const GEOAPIFY_KEY = "3e6e3148ec6042b89ea91f76fd8de885";
+        const PLACES_ENDPOINT = "https://api.geoapify.com/v2/places";
+        const PLACE_DETAILS_ENDPOINT = "https://api.geoapify.com/v2/place-details";
+        const DEFAULT_LIMIT = 30;
+
+        const UNSPLASH_KEY = "bo8khdee5fbNBIXKNOEobUZv48Cw4j5aasr9bMSnWcE"; // apni key
+
+        // ---------- HELPERS ----------
+        function el(q) { return document.querySelector(q) }
+        function showPlaceholder(msg) {
+            el('#placeholder').style.display = 'block';
+            el('#cards').style.display = 'none';
+            el('#placeholder').textContent = msg || 'No cafes to show.';
+        }
+        function hidePlaceholder() {
+            el('#placeholder').style.display = 'none';
+            el('#cards').style.display = 'flex';
+        }
+
+        function extractImageFromProperties(props) {
+            if (!props) return null;
+            const candidates = [
+                props.image,
+                props.photo,
+                props.photos,
+                props.photo_url,
+                props.image_url,
+                props.thumbnail,
+                props.photos?.[0],
+                props.datasource?.raw?.image,
+                props.datasource?.raw?.photo,
+                props.datasource?.raw?.photos?.[0],
+                props.datasource?.raw?.image_url,
+                props.datasource?.raw?.photo_url,
+                props['x-image'],
+                props['x_photo']
+            ];
+            for (const c of candidates) {
+                if (typeof c === 'string' && c.startsWith('http')) return c;
+                if (typeof c === 'object' && c && typeof c.url === 'string') return c.url;
+            }
+            return null;
+        }
+
+        function buildPlacesUrl(lon, lat, radiusMeters, limit = DEFAULT_LIMIT) {
+            const filter = `circle:${lon},${lat},${radiusMeters}`;
+            const params = new URLSearchParams({
+                categories: 'catering.cafe',
+                filter,
+                limit: String(limit),
+                apiKey: GEOAPIFY_KEY
+            });
+            return `${PLACES_ENDPOINT}?${params.toString()}`;
+        }
+
+        function buildPlaceDetailsUrl(place_id) {
+            const params = new URLSearchParams({ id: place_id, apiKey: GEOAPIFY_KEY });
+            return `${PLACE_DETAILS_ENDPOINT}?${params.toString()}`;
+        }
+
+        async function getCafeImage(cafeName) {
+            try {
+                const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(cafeName)}&per_page=1&client_id=${UNSPLASH_KEY}`;
+                const res = await fetch(url);
+                const data = await res.json();
+
+                if (data.results && data.results.length > 0) {
+                    return data.results[0].urls.small;
+                } else {
+                    return "https://source.unsplash.com/400x200/?cafe,coffee";
+                }
+            } catch (e) {
+                console.error("Unsplash error:", e);
+                return "https://via.placeholder.com/400x200?text=Cafe";
+            }
+        }
+
+        async function getLocationAndSearch() {
+            if (!navigator.geolocation) {
+                alert('Geolocation not supported in your browser.');
+                return;
+            }
+            el('#cards').innerHTML = '';
+            const radiusKm = Number(el('#radiusKm').value) || 5;
+            const radiusMeters = Math.round(radiusKm * 1000);
+
+            navigator.geolocation.getCurrentPosition(async pos => {
+                const lat = pos.coords.latitude;
+                const lon = pos.coords.longitude;
+                await searchNearbyWithGeoapify(lon, lat, radiusMeters);
+            }, err => {
+                alert('Location access denied or unavailable.');
+            });
+        }
+
+        async function searchNearbyWithGeoapify(lon, lat, radiusMeters) {
+            hidePlaceholder();
+            const url = buildPlacesUrl(lon, lat, radiusMeters);
+            try {
+                const r = await fetch(url);
+                if (!r.ok) { throw new Error('Network response not ok ' + r.status) }
+                const data = await r.json();
+                const feats = data.features || [];
+                if (feats.length === 0) { showPlaceholder('No cafes found nearby. Try increasing radius.'); return; }
+                await renderPlaces(feats);
+            } catch (e) {
+                console.error('Places API error', e);
+                showPlaceholder('Failed to fetch cafes. See console for details.');
+            }
+        }
+
+        // ---------- RENDER ----------
+        async function renderPlaces(list, isSaved = false) {
+            const container = el('#cards');
+            container.innerHTML = '';
+            hidePlaceholder();
+
+            for (const [idx, item] of list.entries()) {
+                const isFeature = !!item.type && item.type === 'Feature';
+                const props = isFeature ? (item.properties || {}) : item;
+                const geometry = isFeature ? item.geometry : { coordinates: [item.lon, item.lat] };
+                const name = props.name || props.properties?.name || item.name || 'Unnamed Cafe';
+                const place_id = props.place_id || props['place_id'] || props.x_id || props.osm_id;
+                const lon = (geometry?.coordinates && geometry.coordinates[0]) || item.lon || props.lon;
+                const lat = (geometry?.coordinates && geometry.coordinates[1]) || item.lat || props.lat;
+
+                const imgFromProps = extractImageFromProperties(props);
+                const imgUrl = imgFromProps || await getCafeImage(name);
+
+                const wrapper = document.createElement('div');
+                wrapper.className = 'location-card';
+                wrapper.dataset.placeId = place_id || '';
+                wrapper.style.zIndex = 200 - idx;
+
+                wrapper.innerHTML = `
+          ${isSaved ? `<div class="saved-badge">Saved</div>` : ''}
+          <img loading="lazy" src="${imgUrl}" alt="${escapeHtml(name)}" />
+          <div class="card-body">
+            <h3>${escapeHtml(name)}</h3>
+            <p class="small">📍 ${lat ? lat.toFixed(5) : 'N/A'}, ${lon ? lon.toFixed(5) : 'N/A'}</p>
+            <div class="card-actions">
+              ${isSaved ? '' : `<button class="btn btn-primary" data-action="save">Save</button>`}
+              <button class="btn btn-ghost" data-action="details">Details</button>
+              <button class="btn btn-ghost" data-action="map">Open Map</button>
+            </div>
+          </div>
+        `;
+                container.appendChild(wrapper);
+
+                if (!isSaved) {
+                    const hammertime = new Hammer(wrapper);
+                    hammertime.on('swipeleft', () => {
+                        wrapper.style.transform = 'translateX(-150%) rotate(-12deg)';
+                        wrapper.style.opacity = 0;
+                        setTimeout(() => wrapper.remove(), 280);
+                    });
+                    hammertime.on('swiperight', () => {
+                        saveCafe({ name, lat, lon, photo: imgUrl, place_id });
+                        wrapper.style.transform = 'translateX(150%) rotate(12deg)';
+                        wrapper.style.opacity = 0;
+                        setTimeout(() => wrapper.remove(), 280);
+                    });
+                }
+
+                wrapper.addEventListener('click', async (ev) => {
+                    const action = ev.target.closest('button')?.dataset?.action;
+                    if (!action) return;
+                    if (action === 'save') {
+                        saveCafe({ name, lat, lon, photo: imgUrl, place_id });
+                    } else if (action === 'details') {
+                        await showPlaceDetails(place_id, wrapper, { lat, lon, name });
+                    } else if (action === 'map') {
+                        const url = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=18/${lat}/${lon}`;
+                        window.open(url, '_blank');
+                    }
+                });
+            }
+        }
+
+        function saveCafe(obj) {
+            if (!obj || !obj.name) return alert('Invalid cafe');
+            const saved = JSON.parse(localStorage.getItem('savedCafes') || '[]');
+            if (saved.find(s => s.name === obj.name)) return alert(`${obj.name} already saved.`);
+            saved.push(obj);
+            localStorage.setItem('savedCafes', JSON.stringify(saved));
+            alert(`${obj.name} saved!`);
+        }
+
+        function showSaved() {
+            const saved = JSON.parse(localStorage.getItem('savedCafes') || '[]');
+            if (saved.length === 0) { showPlaceholder('No saved cafes yet.'); return; }
+            renderPlaces(saved, true);
+        }
+
+        async function showPlaceDetails(place_id, cardEl, meta) {
+            if (!place_id) {
+                alert('No place_id available for details. Try opening in map or save.');
+                return;
+            }
+            try {
+                const url = buildPlaceDetailsUrl(place_id);
+                const r = await fetch(url);
+                if (!r.ok) throw new Error('Details fetch failed ' + r.status);
+                const data = await r.json();
+                const detailsFeature = (data.features || []).find(f => f?.properties?.feature_type === 'details') || (data.features || [])[0];
+                const props = detailsFeature?.properties || {};
+                const img = extractImageFromProperties(props) || null;
+                if (img) {
+                    const imgTag = cardEl.querySelector('img');
+                    if (imgTag) imgTag.src = img;
+                    alert(`${meta.name}\n\nImage loaded from details (if available).`);
+                } else {
+                    alert('No additional image available in Place Details for this place.');
+                }
+            } catch (e) {
+                console.error('Place details error', e);
+                alert('Failed to fetch place details. Check console.');
+            }
+        }
+
+        function escapeHtml(s) { return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+
+        document.getElementById('searchBtn').addEventListener('click', getLocationAndSearch);
+        document.getElementById('nearbyBtn').addEventListener('click', getLocationAndSearch);
+        document.getElementById('savedBtn').addEventListener('click', showSaved);
+
+        showPlaceholder('Click "Search Nearby" to find cafes around you.');
+    </script>
+</body>
+</html>
